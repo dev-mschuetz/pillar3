@@ -1,4 +1,5 @@
 import type { GoogleGenAI } from '@google/genai';
+import { withRetry } from './gemini';
 
 export const EMBEDDING_DIMS = 768;
 const BATCH_SIZE = 50;
@@ -20,11 +21,13 @@ export async function embed(
 	const out: number[][] = [];
 	for (let i = 0; i < texts.length; i += BATCH_SIZE) {
 		const batch = texts.slice(i, i + BATCH_SIZE);
-		const res = await ai.models.embedContent({
-			model,
-			contents: batch,
-			config: { taskType, outputDimensionality: EMBEDDING_DIMS }
-		});
+		const res = await withRetry(() =>
+			ai.models.embedContent({
+				model,
+				contents: batch,
+				config: { taskType, outputDimensionality: EMBEDDING_DIMS }
+			})
+		);
 		const embeddings = res.embeddings ?? [];
 		if (embeddings.length !== batch.length) {
 			throw new Error(`Expected ${batch.length} embeddings, got ${embeddings.length}`);

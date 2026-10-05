@@ -1,4 +1,5 @@
 import { ThinkingLevel, type GoogleGenAI } from '@google/genai';
+import { withRetry } from './gemini';
 
 export const NOT_COVERED_ANSWER =
 	'Diese Frage wird von der BVV 3 nicht beantwortet. Ich kann nur Fragen zur Verordnung über die steuerliche Abzugsberechtigung für Beiträge an anerkannte Vorsorgeformen (Säule 3a) beantworten.';
@@ -18,40 +19,17 @@ ${auszuege}
 Frage: ${question}`;
 }
 
-/** Thrown when Gemini is overloaded or rate limited even after retrying. */
-export class ModelUnavailableError extends Error {}
-
-/** Thrown when the Gemini quota is used up; retrying does not help. */
-export class ModelQuotaError extends Error {}
-
-const RETRY_DELAYS_MS = [500, 1500];
-
-function isTransient(e: unknown): boolean {
-	const status = (e as { status?: number })?.status;
-	if (status === 429 && /quota/i.test((e as Error).message)) {
-		console.error(`Gemini quota exhausted: ${(e as Error).message}`);
-		throw new ModelQuotaError((e as Error).message);
-	}
-	return status === 429 || (typeof status === 'number' && status >= 500);
-}
-
 export async function generateAnswer(ai: GoogleGenAI, model: string, prompt: string): Promise<string> {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			const res = await ai.models.generateContent({
-				model,
-				contents: prompt,
-				config: { temperature: 0.1, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-			});
-			const text = res.text?.trim();
-			if (!text) throw new Error('Empty response from model');
-			return text;
-		} catch (e) {
-			if (!isTransient(e)) throw e;
-			if (attempt >= RETRY_DELAYS_MS.length) throw new ModelUnavailableError((e as Error).message);
-			await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
-		}
-	}
+	return withRetry(async () => {
+		const res = await ai.models.generateContent({
+			model,
+			contents: prompt,
+			config: { temperature: 0.1, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+		});
+		const text = res.text?.trim();
+		if (!text) throw new Error('Empty response from model');
+		return text;
+	});
 }
 
 /**
